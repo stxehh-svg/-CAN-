@@ -1,0 +1,14 @@
+# Visual Studio and .NET output
+.vs/
+[Bb]in/
+[Oo]bj/
+[Tt]est[Rr]esults/
+*.trx
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Local vendor SDK and publish profile
+/ControlCAN.dll
+/Properties/PublishProfiles/FolderProfile.pubxml
