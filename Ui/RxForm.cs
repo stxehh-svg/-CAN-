@@ -63,6 +63,8 @@ internal sealed class RxForm : Form
     private int _watchDataColIndex;
     private int _watchSilentColIndex;
     private int _watchCharWidth;
+    private Font? _dataFont;
+    private int _gridDpi = 96;
     private long _lastWatchRefreshTicks;
     private long _watchPaintTicks;
     private bool _watchRestyle = true;
@@ -153,6 +155,7 @@ internal sealed class RxForm : Form
             _captureTxFrames = false;
             _timer.Dispose();
             _fadeTimer.Dispose();
+            _dataFont?.Dispose();
         }
     }
 
@@ -165,14 +168,27 @@ internal sealed class RxForm : Form
 
     // ------------------------------------------------------------------
 
+    protected override void OnLoad(EventArgs e)
+    {
+        // 首次打开时保留主窗口指定的位置，放不下时移回所在屏幕的工作区。
+        var area = Screen.FromControl(this).WorkingArea;
+        var min = LogicalToDeviceUnits(new Size(620, 320));
+        MinimumSize = new Size(Math.Min(min.Width, area.Width), Math.Min(min.Height, area.Height));
+        int width = Math.Min(Width, area.Width);
+        int height = Math.Min(Height, area.Height);
+        Bounds = new Rectangle(Math.Clamp(Left, area.Left, area.Right - width),
+            Math.Clamp(Top, area.Top, area.Bottom - height), width, height);
+        base.OnLoad(e);
+    }
+
     private void Build()
     {
+        SuspendLayout();
         Text = "接收监视  —  两路通道";
         StartPosition = FormStartPosition.Manual;
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1060, 640);
-        MinimumSize = new Size(620, 320);
-        AutoScaleMode = AutoScaleMode.Font;
-        Font = new Font("Microsoft YaHei UI", 9f);
         ShowInTaskbar = true;
 
         // Dock=Top + AutoSize 而且是<b>顶层</b>控件（外面没有 AutoSize 父容器），
@@ -209,8 +225,9 @@ internal sealed class RxForm : Form
         _chkShowTx.Margin = new Padding(4, 3, 12, 3);
 
         _btnClear.Text = "清空";
-        _btnClear.Width = 62;
-        _btnClear.Height = 25;
+        _btnClear.AutoSize = true;
+        _btnClear.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        _btnClear.MinimumSize = new Size(62, 27);
         _btnClear.Margin = new Padding(2, 2, 12, 2);
 
         var tips = new ToolTip();
@@ -223,11 +240,10 @@ internal sealed class RxForm : Form
 
         _lblCount.AutoSize = true;
         _lblCount.ForeColor = Color.DimGray;
-        _lblCount.Margin = new Padding(6, 7, 3, 3);
+        _lblCount.Margin = new Padding(6, 3, 3, 3);
 
-        tool.Controls.AddRange([_rdoWatch, _rdoScroll, _chkShowTx, _chkPause, _chkAutoScroll, _btnClear]);
-        tool.Controls.Add(_lblCount);
-        // 不需要 SetFlowBreak：WrapContents=true 会在放不下时自动换行
+        tool.Controls.AddRange([_rdoWatch, _rdoScroll, _chkShowTx, _chkPause, _chkAutoScroll, _btnClear, _lblCount]);
+        foreach (Control control in tool.Controls) control.Anchor = AnchorStyles.Left;
 
         BuildScrollGrid();
         BuildWatchGrid();
@@ -239,10 +255,10 @@ internal sealed class RxForm : Form
         var hint = new Label
         {
             Dock = DockStyle.Bottom,
-            Height = 24,
+            AutoSize = true,
             Text = "右键某一行 → 加入发送列表（带去它的实际时间间隔）",
             ForeColor = Color.DimGray,
-            Padding = new Padding(8, 4, 0, 0),
+            Padding = new Padding(8, 4, 8, 4),
         };
 
         Controls.Add(host);
@@ -272,6 +288,10 @@ internal sealed class RxForm : Form
         };
 
         ApplyView();
+        ResumeLayout(performLayout: true);
+
+        UpdateGridMetrics();
+        FontChanged += (_, _) => UpdateGridMetrics();
     }
 
     private void ApplyView()
@@ -284,51 +304,85 @@ internal sealed class RxForm : Form
         Refresh1();
     }
 
-    private void BuildScrollGrid()
+    private static void ConfigureGrid(DataGridView grid, params (string Name, string Header, int Width)[] columns)
     {
-        var g = _dgvScroll;
-        g.Dock = DockStyle.Fill;
-        g.ReadOnly = true;
-        g.AllowUserToAddRows = false;
-        g.AllowUserToDeleteRows = false;
-        g.AllowUserToResizeRows = false;
-        g.RowHeadersVisible = false;
-        g.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        g.MultiSelect = false;
-        g.AutoGenerateColumns = false;
-        g.VirtualMode = true;              // 必须虚拟：满载时每秒几千帧，逐行 Add 会把界面锁死
-        g.BackgroundColor = SystemColors.Window;
-        g.Font = new Font("Consolas", 9.5f);
-        g.Visible = false;
+        grid.Dock = DockStyle.Fill;
+        grid.ReadOnly = true;
+        grid.AllowUserToAddRows = false;
+        grid.AllowUserToDeleteRows = false;
+        grid.AllowUserToResizeRows = false;
+        grid.RowHeadersVisible = false;
+        grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        grid.MultiSelect = false;
+        grid.AutoGenerateColumns = false;
+        grid.VirtualMode = true; // 满载时每秒几千帧，保持虚拟模式。
+        grid.BackgroundColor = SystemColors.Window;
+        grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
+        grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        grid.RowHeightInfoNeeded += (_, e) => e.Height = grid.RowTemplate.Height;
 
-        void Col(string name, string header, int width, string? fill = null)
+        foreach (var (name, header, width) in columns)
         {
-            var c = new DataGridViewTextBoxColumn
+            grid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 Name = name,
                 HeaderText = header,
-                ReadOnly = true,
                 Width = width,
+                AutoSizeMode = name is ColRxData or ColWData
+                    ? DataGridViewAutoSizeColumnMode.Fill : DataGridViewAutoSizeColumnMode.None,
                 SortMode = DataGridViewColumnSortMode.NotSortable,
-            };
-            if (fill is not null)
-            {
-                c.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-                c.FillWeight = int.Parse(fill);
-            }
-            g.Columns.Add(c);
+            });
         }
+    }
 
-        // 列宽按表头文字留够：窄了表头会折行、第二行被表头高度裁掉，看起来像少了个字
-        Col(ColRxSeq, "#", 58);
-        Col(ColRxTime, "时间 (ms)", 106);
-        Col(ColRxDir, "方向", 56);
-        Col(ColRxCh, "通道", 56);
-        Col(ColRxId, "帧 ID", 92);
-        Col(ColRxExt, "扩展", 56);
-        Col(ColRxRtr, "远程", 56);
-        Col(ColRxDlc, "DLC", 48);
-        Col(ColRxData, "数据 (HEX)", 240, fill: "100");
+    private void UpdateGridMetrics()
+    {
+        // 虚拟表格只在字体或 DPI 改变时重算尺寸，不在刷新时遍历报文。
+        var font = new Font("Consolas", Font.SizeInPoints * (9.5f / 9f));
+        int rowHeight = Math.Max(Font.Height, font.Height) + LogicalToDeviceUnits(7);
+        int dataWidth = TextRenderer.MeasureText("FF FF FF FF FF FF FF FF", font).Width + LogicalToDeviceUnits(10);
+        foreach (var grid in new[] { _dgvScroll, _dgvWatch })
+        {
+            grid.ColumnHeadersDefaultCellStyle.Font = Font;
+            grid.DefaultCellStyle.Font = font;
+            grid.RowTemplate.Height = rowHeight;
+            if (grid.RowCount > 0) grid.UpdateRowHeightInfo(0, true);
+
+            foreach (DataGridViewColumn column in grid.Columns)
+            {
+                int header = column.GetPreferredWidth(DataGridViewAutoSizeColumnMode.ColumnHeader, true);
+                if (column.AutoSizeMode == DataGridViewAutoSizeColumnMode.Fill)
+                {
+                    column.MinimumWidth = Math.Max(header, dataWidth);
+                    continue;
+                }
+
+                // 同步缩放用户手动调整过的列宽，表头始终保留一行所需的宽度。
+                int width = (int)Math.Round(column.Width * (double)DeviceDpi / _gridDpi);
+                column.MinimumWidth = Math.Max(2, header);
+                column.Width = Math.Clamp(width, column.MinimumWidth, 65536);
+            }
+        }
+        _gridDpi = DeviceDpi;
+        _watchCharWidth = 0;
+        _dataFont?.Dispose();
+        _dataFont = font;
+    }
+
+    private void BuildScrollGrid()
+    {
+        var g = _dgvScroll;
+        g.Visible = false;
+        ConfigureGrid(g,
+            (ColRxSeq, "#", 58),
+            (ColRxTime, "时间 (ms)", 106),
+            (ColRxDir, "方向", 56),
+            (ColRxCh, "通道", 56),
+            (ColRxId, "帧 ID", 92),
+            (ColRxExt, "扩展", 56),
+            (ColRxRtr, "远程", 56),
+            (ColRxDlc, "DLC", 48),
+            (ColRxData, "数据 (HEX)", 240));
 
         g.CellValueNeeded += DgvScroll_CellValueNeeded;
         g.MouseDown += Grid_MouseDown;
@@ -337,48 +391,17 @@ internal sealed class RxForm : Form
     private void BuildWatchGrid()
     {
         var g = _dgvWatch;
-        g.Dock = DockStyle.Fill;
-        g.ReadOnly = true;
-        g.AllowUserToAddRows = false;
-        g.AllowUserToDeleteRows = false;
-        g.AllowUserToResizeRows = false;
-        g.RowHeadersVisible = false;
-        g.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        g.MultiSelect = false;
-        g.AutoGenerateColumns = false;
-        g.VirtualMode = true;
-        g.BackgroundColor = SystemColors.Window;
-        g.Font = new Font("Consolas", 9.5f);
-
-        void Col(string name, string header, int width, string? fill = null)
-        {
-            var c = new DataGridViewTextBoxColumn
-            {
-                Name = name,
-                HeaderText = header,
-                ReadOnly = true,
-                Width = width,
-                SortMode = DataGridViewColumnSortMode.NotSortable,
-            };
-            if (fill is not null)
-            {
-                c.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-                c.FillWeight = int.Parse(fill);
-            }
-            g.Columns.Add(c);
-        }
-
-        // 列宽按表头文字留够：窄了表头会折行、第二行被表头高度裁掉，看起来像少了个字
-        Col(ColWId, "帧 ID", 100);
-        Col(ColWDir, "方向", 60);
-        Col(ColWCh, "通道", 56);
-        Col(ColWExt, "格式", 60);
-        Col(ColWRtr, "类型", 60);
-        Col(ColWDlc, "DLC", 48);
-        Col(ColWData, "数据 (HEX)", 250, fill: "100");
-        Col(ColWPeriod, "周期 ms", 74);
-        Col(ColWCount, "计数", 76);
-        Col(ColWSilent, "静默 ms", 78);
+        ConfigureGrid(g,
+            (ColWId, "帧 ID", 100),
+            (ColWDir, "方向", 60),
+            (ColWCh, "通道", 56),
+            (ColWExt, "格式", 60),
+            (ColWRtr, "类型", 60),
+            (ColWDlc, "DLC", 48),
+            (ColWData, "数据 (HEX)", 250),
+            (ColWPeriod, "周期 ms", 74),
+            (ColWCount, "计数", 76),
+            (ColWSilent, "静默 ms", 78));
 
         _watchDataColIndex = g.Columns[ColWData]!.Index;
         _watchSilentColIndex = g.Columns[ColWSilent]!.Index;
@@ -562,7 +585,7 @@ internal sealed class RxForm : Form
         var counts = (total, ids, overflowed);
         if (counts == _lastStatusCounts) return;
 
-        _lblCount.Text = $"   接收 {total:N0} 帧   ID {ids:N0} 个" +
+        _lblCount.Text = $"接收 {total:N0} 帧   ID {ids:N0} 个" +
                          (overflowed > 0 ? $"（{overflowed} 个 ID 超出上限被忽略）" : "");
         _lastStatusCounts = counts;
     }
@@ -679,7 +702,7 @@ internal sealed class RxForm : Form
                 end++;
 
             int offset = first * 3;
-            int left = e.CellBounds.Left + 3 + offset * _watchCharWidth;
+            int left = e.CellBounds.Left + LogicalToDeviceUnits(3) + offset * _watchCharWidth;
             if (left >= e.CellBounds.Right) break;
 
             var bounds = Rectangle.FromLTRB(left, e.CellBounds.Top, e.CellBounds.Right, e.CellBounds.Bottom);

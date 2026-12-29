@@ -63,32 +63,25 @@ internal sealed partial class MainForm
 
         Text = "CAN 发送列表上位机  —  CANalyst-II / USBCAN-2A/2C";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(980, 600);
+        // 手写布局以 96 DPI 为基准，缩放由 WinForms 统一处理。
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1180, 740);
-        AutoScaleMode = AutoScaleMode.Font;
-        Font = new Font("Microsoft YaHei UI", 9f);
 
-        // 行高全部显式给定，不用 AutoSize 行：AutoSize 行会跟着子控件的首选高度走，
-        // 一旦子控件（尤其是嵌套的 AutoSize 容器）算大了，就会把下面几行顶出窗口外。
-        var root = new TableLayoutPanel
+        var root = new Panel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 2,
-            Padding = new Padding(6, 6, 6, 0),
+            Padding = new Padding(6, 9, 6, 0),
         };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));       // 设备连接
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));       // 发送列表 | 帧编辑
-
-        root.Controls.Add(BuildConnectionGroup(), 0, 0);
-        root.Controls.Add(BuildMiddleArea(), 0, 1);
+        root.Controls.Add(BuildMiddleArea());
+        root.Controls.Add(BuildConnectionGroup());
 
         Controls.Add(root);
         Controls.Add(_status);
 
         BuildStatusStrip();
         BuildGrids();
+        ConfigureDisplayFonts();
 
         _uiTimer.Tick += UiTimer_Tick;
 
@@ -97,36 +90,68 @@ internal sealed partial class MainForm
 
     // ------------------------------------------------------------------
 
+    protected override void OnLoad(EventArgs e)
+    {
+        // 缩放后的初始窗口连同标题栏和边框都要放得进工作区。
+        var area = Screen.FromControl(this).WorkingArea;
+        var min = LogicalToDeviceUnits(new Size(800, 420));
+        MinimumSize = new Size(Math.Min(min.Width, area.Width), Math.Min(min.Height, area.Height));
+        if (!area.Contains(Bounds))
+        {
+            int width = Math.Min(Width, area.Width);
+            int height = Math.Min(Height, area.Height);
+            Bounds = new Rectangle(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2,
+                width, height);
+        }
+        base.OnLoad(e);
+    }
+
+    private void ConfigureDisplayFonts()
+    {
+        // 自定义的等宽和粗体字体不会继承窗体字号。换屏时统一更新，表格按列共享字体。
+        Font? hex = null, bold = null;
+        void ApplyFonts()
+        {
+            var nextHex = new Font("Consolas", Font.SizeInPoints * (9.5f / 9f));
+            var nextBold = new Font(Font, FontStyle.Bold);
+            _lblState.Font = nextBold;
+            _edit.SetDisplayFonts(nextHex, nextBold);
+            _dgvSend.Columns[ColId]!.DefaultCellStyle.Font = nextHex;
+            _dgvSend.Columns[ColData]!.DefaultCellStyle.Font = nextHex;
+            int rowHeight = Math.Max(Font.Height, nextHex.Height) + LogicalToDeviceUnits(7);
+            _dgvSend.RowTemplate.Height = rowHeight;
+            foreach (DataGridViewRow row in _dgvSend.Rows) row.Height = rowHeight;
+
+            hex?.Dispose();
+            bold?.Dispose();
+            hex = nextHex;
+            bold = nextBold;
+        }
+
+        ApplyFonts();
+        FontChanged += (_, _) => ApplyFonts();
+        Disposed += (_, _) =>
+        {
+            hex?.Dispose();
+            bold?.Dispose();
+        };
+    }
+
     private GroupBox BuildConnectionGroup()
     {
-        // 固定高度 + Dock=Fill 的确定性布局。
-        // 之前用 AutoSize 的 GroupBox 套 Dock=Fill 的 AutoSize FlowLayoutPanel，
-        // 这种"AutoSize 父容器 + Dock=Fill 的 AutoSize 子控件"会算出一个偏大的首选高度，
-        // 把下面的行顶出窗口。
         var box = new GroupBox
         {
             Text = "设备连接",
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             Padding = new Padding(8, 4, 8, 4),
         };
-
-        var grid = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 5,
-            RowCount = 2,
-        };
-        for (int i = 0; i < 4; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
 
         // 只有 DeviceType=4 这一种（CANalyst-II / USBCAN-2A / USBCAN-2C）。
         // 资料里另有 VCI_USBCAN_E_U=20 / VCI_USBCAN_2E_U=21，但本机设备是 4，留占位不启用。
         _cmbDeviceType.DropDownStyle = ComboBoxStyle.DropDownList;
         _cmbDeviceType.Items.Add("USBCAN-2A/2C / CANalyst-II (Type=4)");
         _cmbDeviceType.SelectedIndex = 0;
-        _cmbDeviceType.Width = 240;
+        _cmbDeviceType.Width = 264;
         _cmbDeviceType.Enabled = false;
 
         _numDeviceInd.Minimum = 0;
@@ -136,15 +161,13 @@ internal sealed partial class MainForm
 
         static void SetupSummary(Label label, int width)
         {
-            label.Size = new Size(width, 23);
-            label.TextAlign = ContentAlignment.MiddleLeft;
-            label.Margin = new Padding(2, 2, 2, 0);
-            label.AutoEllipsis = true;
+            label.AutoSize = true;
+            label.MinimumSize = new Size(width, 0);
         }
 
-        SetupSummary(_lblAppliedBaud, 112);
-        SetupSummary(_lblAppliedMode, 86);
-        SetupSummary(_lblAppliedFilter, 104);
+        SetupSummary(_lblAppliedBaud, 96);
+        SetupSummary(_lblAppliedMode, 72);
+        SetupSummary(_lblAppliedFilter, 86);
 
         _rdoCan1.Text = "发送用 CAN1";
         _rdoCan1.AutoSize = true;
@@ -152,70 +175,76 @@ internal sealed partial class MainForm
         _rdoCan2.AutoSize = true;
         _rdoCan1.Checked = true;
 
-        _btnOpen.Text = "打开设备";
-        _btnOpen.Width = 92;
-        _btnOpen.Height = 27;
-        _btnClose.Text = "关闭设备";
-        _btnClose.Width = 92;
-        _btnClose.Height = 27;
+        SetupButton(_btnOpen, "打开设备", 92);
+        SetupButton(_btnClose, "关闭设备", 92);
         _btnClose.Enabled = false;
-        _btnClearDevice.Text = "复位 USB";
-        _btnClearDevice.Width = 82;
-        _btnClearDevice.Height = 27;
+        SetupButton(_btnClearDevice, "复位 USB", 82);
         _tips.SetToolTip(_btnClearDevice, "等同于拔插一次 USB。设备打不开时可以先试它。");
 
-        _btnRxWindow.Text = "接收监窗";
-        _btnRxWindow.Width = 92;
-        _btnRxWindow.Height = 27;
+        SetupButton(_btnRxWindow, "接收监窗", 92);
         _tips.SetToolTip(_btnRxWindow,
             "打开/关闭独立的接收监视窗口。\n" +
             "可以拖到第二个显示器、随意调整大小——发送窗口不受影响。");
 
         _lblBoardInfo.AutoSize = true;
         _lblBoardInfo.ForeColor = Color.DimGray;
-        _lblBoardInfo.Margin = new Padding(14, 9, 3, 3);
+        _lblBoardInfo.Anchor = AnchorStyles.Left;
 
         _lblState.AutoSize = true;
-        _lblState.Font = new Font(Font, FontStyle.Bold);
         _lblState.ForeColor = Color.Firebrick;
         _lblState.Text = "● 未连接";
-        _lblState.Margin = new Padding(14, 9, 3, 3);
+        _lblState.Anchor = AnchorStyles.Left;
 
-        // 每个单元格是一个不换行的 FlowLayoutPanel，里面排"标签 + 控件"
+        // 标签和值保持在一起。操作行独立换行，按钮宽度不会挤占上方的模式和滤波。
         static FlowLayoutPanel Cell(params Control[] controls)
         {
-            var f = new FlowLayoutPanel
+            var cell = new FlowLayoutPanel
             {
                 AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 WrapContents = false,
-                Margin = new Padding(0, 3, 10, 0),
+                Margin = new Padding(0, 0, 10, 0),
+                Anchor = AnchorStyles.Left,
             };
-            f.Controls.AddRange(controls);
-            return f;
+            foreach (var control in controls) control.Anchor = AnchorStyles.Left;
+            cell.Controls.AddRange(controls);
+            return cell;
         }
 
-        static Label Lbl(string text) => new()
+        static Label Lbl(string text) => new() { Text = text, AutoSize = true };
+
+        var rows = new FlowLayoutPanel
         {
-            Text = text,
+            Dock = DockStyle.Top,
             AutoSize = true,
-            Margin = new Padding(2, 6, 2, 3),
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
         };
+        var summary = Cell(Lbl("波特率"), _lblAppliedBaud, Lbl("模式"), _lblAppliedMode,
+            Lbl("滤波"), _lblAppliedFilter);
+        rows.Controls.AddRange([
+            Cell(Lbl("设备类型"), _cmbDeviceType),
+            Cell(Lbl("设备索引"), _numDeviceInd),
+            summary,
+            Cell(_rdoCan1, _rdoCan2),
+            Cell(_btnOpen, _btnClose, _btnClearDevice, _btnRxWindow),
+            _lblState, _lblBoardInfo,
+        ]);
+        rows.SetFlowBreak(summary, true);
 
-        grid.Controls.Add(Cell(Lbl("设备类型"), _cmbDeviceType), 0, 0);
-        grid.Controls.Add(Cell(Lbl("设备索引"), _numDeviceInd), 1, 0);
-        grid.Controls.Add(Cell(Lbl("波特率"), _lblAppliedBaud), 2, 0);
-        grid.Controls.Add(Cell(Lbl("模式"), _lblAppliedMode), 3, 0);
-        grid.Controls.Add(Cell(Lbl("滤波"), _lblAppliedFilter), 4, 0);
-
-        grid.Controls.Add(Cell(_rdoCan1, _rdoCan2), 0, 1);
-        grid.SetColumnSpan(grid.GetControlFromPosition(0, 1)!, 2);
-
-        grid.Controls.Add(Cell(_btnOpen, _btnClose, _btnClearDevice, _btnRxWindow), 2, 1);
-        grid.Controls.Add(Cell(_lblState, _lblBoardInfo), 3, 1);
-        grid.SetColumnSpan(grid.GetControlFromPosition(3, 1)!, 2);
-
-        box.Controls.Add(grid);
+        // GroupBox 的首选高度不包含子面板换行后的增量，按实际排版结果留出空间。
+        rows.SizeChanged += (_, _) => box.Height = rows.Bottom + box.Padding.Bottom;
+        box.Controls.Add(rows);
         return box;
+    }
+
+    private static void SetupButton(Button button, string text, int width)
+    {
+        button.Text = text;
+        button.AutoSize = true;
+        button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        button.MinimumSize = new Size(width, 27);
+        button.Margin = new Padding(2, 2, 4, 2);
     }
 
     // ------------------------------------------------------------------
@@ -227,10 +256,10 @@ internal sealed partial class MainForm
             Dock = DockStyle.Fill,
             ColumnCount = 2,
             RowCount = 1,
-            Margin = new Padding(0, 6, 0, 0),
+            Padding = new Padding(0, 6, 0, 0),
         };
         mid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));   // 发送列表
-        mid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));   // 帧编辑（窄了会裁切，给足）
+        mid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));   // 帧编辑
         mid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         mid.Controls.Add(BuildSendGroup(), 0, 0);
@@ -247,12 +276,13 @@ internal sealed partial class MainForm
         _dgvSend.AllowUserToDeleteRows = false;
         _dgvSend.AllowUserToResizeRows = false;
         _dgvSend.RowHeadersVisible = false;
+        _dgvSend.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
+        _dgvSend.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
         _dgvSend.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         _dgvSend.MultiSelect = false;
         _dgvSend.AutoGenerateColumns = false;
         _dgvSend.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
         _dgvSend.BackgroundColor = SystemColors.Window;
-        _dgvSend.Font = new Font("Microsoft YaHei UI", 9f);
 
         void AddText(string name, string header, bool readOnly, int width, string? fillWeight = null)
         {
@@ -300,47 +330,45 @@ internal sealed partial class MainForm
         AddText(ColSent, "已发", true, 62);
         AddText(ColStatus, "状态", true, 44);
 
-        // 两行固定高度，而不是 AutoSize + 自动换行：
-        // AutoSize 的 FlowLayoutPanel 会把首选高度传给外层表格的行，把别的区域顶出窗口。
-        var tool = new Panel { Dock = DockStyle.Bottom, Height = 70, Padding = new Padding(0, 2, 0, 0) };
-        var toolTop = new FlowLayoutPanel
+        // DataGridView 的列不是子控件。保留数据列显示 8 个字节所需的宽度，
+        // 窗口更窄时让表格水平滚动，切换显示器时也保留用户调整过的列宽。
+        void ScaleColumns(int oldDpi, int newDpi)
         {
-            Dock = DockStyle.Top,
-            Height = 32,
-            WrapContents = false,
-            Margin = new Padding(0),
-        };
-        var toolBottom = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            Height = 32,
-            WrapContents = false,
-            Margin = new Padding(0),
-        };
-        tool.Controls.Add(toolBottom);
-        tool.Controls.Add(toolTop);
-
-        void Btn(Button b, string text, int w = 76)
-        {
-            b.Text = text;
-            b.Width = w;
-            b.Height = 27;
-            b.Margin = new Padding(2, 2, 4, 2);
+            foreach (DataGridViewColumn column in _dgvSend.Columns)
+            {
+                if (column.AutoSizeMode == DataGridViewAutoSizeColumnMode.Fill)
+                    column.MinimumWidth = (int)Math.Round(188 * newDpi / 96d);
+                else
+                    column.Width = Math.Clamp((int)Math.Round(column.Width * (double)newDpi / oldDpi),
+                        column.MinimumWidth, 65536);
+            }
         }
+        ScaleColumns(96, DeviceDpi);
+        DpiChanged += (_, e) => ScaleColumns(e.DeviceDpiOld, e.DeviceDpiNew);
+
+        var tool = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Padding = new Padding(0, 2, 0, 0),
+        };
 
         _chkLoopSend.Text = "循环发送";
         _chkLoopSend.AutoSize = true;
-        _chkLoopSend.Margin = new Padding(4, 7, 8, 2);
-        Btn(_btnSendList, "列表发送", 84);
-        Btn(_btnStop, "停止", 62);
-        Btn(_btnSendFrame, "单帧发送", 88);
-        Btn(_btnUp, "上移", 58);
-        Btn(_btnDown, "下移", 58);
-        Btn(_btnDel, "删除", 58);
-        Btn(_btnClearList, "清空列表", 84);
-        Btn(_btnSetIntervalAll, "统一间隔", 84);
-        Btn(_btnImport, "导入...", 74);
-        Btn(_btnExport, "导出...", 74);
+        _chkLoopSend.Anchor = AnchorStyles.Left;
+        _chkLoopSend.Margin = new Padding(4, 2, 8, 2);
+        SetupButton(_btnSendList, "列表发送", 72);
+        SetupButton(_btnStop, "停止", 52);
+        SetupButton(_btnSendFrame, "单帧发送", 72);
+        SetupButton(_btnUp, "上移", 48);
+        SetupButton(_btnDown, "下移", 48);
+        SetupButton(_btnDel, "删除", 48);
+        SetupButton(_btnClearList, "清空列表", 72);
+        SetupButton(_btnSetIntervalAll, "统一间隔", 72);
+        SetupButton(_btnImport, "导入...", 58);
+        SetupButton(_btnExport, "导出...", 58);
 
         _tips.SetToolTip(_btnImport,
             "从 JSON 文件读入一张发送列表。\n" +
@@ -352,23 +380,18 @@ internal sealed partial class MainForm
         _tips.SetToolTip(_btnStop, "停止当前的列表发送。");
         _tips.SetToolTip(_btnSendFrame, "发送编辑框里的当前帧一次。列表发送期间也可以插播。");
 
-        // 第一行：发送控制 + 导入导出；第二行：列表操作 + 批量设间隔。
-        // 导入导出放第一行是因为第二行已经排满——之前放第二行时「导出...」被挤出窗口外。
-        toolTop.Controls.AddRange([_chkLoopSend, _btnSendList, _btnStop, _btnSendFrame]);
-        _btnImport.Margin = new Padding(16, 2, 4, 2);   // 和发送控制拉开，免得误点
-        toolTop.Controls.Add(_btnImport);
-        toolTop.Controls.Add(_btnExport);
+        _btnImport.Margin = new Padding(10, 2, 4, 2);
+        tool.Controls.AddRange([_chkLoopSend, _btnSendList, _btnStop, _btnSendFrame, _btnImport, _btnExport]);
+        tool.SetFlowBreak(_btnExport, true);
 
         _numIntervalAll.Minimum = 0;
         _numIntervalAll.Maximum = 3_600_000;
         _numIntervalAll.Value = 100;
-        _numIntervalAll.Width = 66;
+        _numIntervalAll.Width = 80;
         _numIntervalAll.Margin = new Padding(12, 3, 2, 2);
         _tips.SetToolTip(_btnSetIntervalAll, "把所有行的间隔都设成左边的值。");
 
-        toolBottom.Controls.AddRange([_btnUp, _btnDown, _btnDel, _btnClearList]);
-        toolBottom.Controls.Add(_numIntervalAll);
-        toolBottom.Controls.Add(_btnSetIntervalAll);
+        tool.Controls.AddRange([_btnUp, _btnDown, _btnDel, _btnClearList, _numIntervalAll, _btnSetIntervalAll]);
 
         box.Controls.Add(_dgvSend);
         box.Controls.Add(tool);
@@ -399,7 +422,8 @@ internal sealed partial class MainForm
         Add(_slDropped, "丢弃 0", 110);
         Add(_slRx, "接收 0", 120);
         Add(_slLate, "错过周期 0", 100);
-        Add(_slHint, string.Empty, 420);
+        Add(_slHint, string.Empty);
+        _slHint.Spring = true;
         _slDevice.ForeColor = Color.Firebrick;
     }
 }

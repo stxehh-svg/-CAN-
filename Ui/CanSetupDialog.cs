@@ -51,14 +51,17 @@ internal sealed class CanSetupDialog : Form
 
     private void BuildLayout()
     {
+        SuspendLayout();
         Text = "CAN 连接配置";
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
-        AutoScaleMode = AutoScaleMode.Font;
-        ClientSize = new Size(460, 346);
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
         _cmbBaud.DropDownStyle = ComboBoxStyle.DropDownList;
         foreach (var baud in BaudRateTable.CanOpenPresets)
@@ -80,9 +83,11 @@ internal sealed class CanSetupDialog : Form
         _chkTripleSampling.Anchor = AnchorStyles.Left;
 
         _btnOk.Text = "确定";
-        _btnOk.Size = new Size(82, 28);
+        _btnOk.AutoSize = true;
+        _btnOk.MinimumSize = new Size(82, 28);
         _btnCancel.Text = "取消";
-        _btnCancel.Size = new Size(82, 28);
+        _btnCancel.AutoSize = true;
+        _btnCancel.MinimumSize = new Size(82, 28);
         _btnCancel.DialogResult = DialogResult.Cancel;
         _btnCancel.CausesValidation = false;
         AcceptButton = _btnOk;
@@ -90,23 +95,26 @@ internal sealed class CanSetupDialog : Form
 
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(480, 0),
+            Margin = Padding.Empty,
             Padding = new Padding(12),
             ColumnCount = 4,
             RowCount = 10,
         };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 94));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        foreach (int height in new[] { 34, 34, 34, 34, 28, 30, 30, 30, 26, 42 })
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        for (int i = 0; i < layout.RowCount; i++)
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         void AddPair(string label, Control field, int col, int row)
         {
             layout.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, col, row);
             field.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            field.Margin = new Padding(3, 3, 12, 3);
+            field.Margin = new Padding(3, 5, 12, 5);
             layout.Controls.Add(field, col + 1, row);
         }
 
@@ -129,17 +137,21 @@ internal sealed class CanSetupDialog : Form
         AddPair("BTR0/BTR1", _lblRegisters, 0, 7);
         layout.SetColumnSpan(_lblRegisters, 3);
         foreach (var label in new[] { _lblActualBaud, _lblSamplePoint, _lblTq, _lblQuanta, _lblRegisters })
-            label.TextAlign = ContentAlignment.MiddleLeft;
+            label.AutoSize = true;
 
         _lblValidation.ForeColor = Color.Firebrick;
         _lblValidation.TextAlign = ContentAlignment.MiddleLeft;
-        _lblValidation.Dock = DockStyle.Fill;
+        _lblValidation.AutoSize = true;
+        _lblValidation.Anchor = AnchorStyles.Left;
+        _lblValidation.MinimumSize = new Size(0, 20);
         layout.Controls.Add(_lblValidation, 0, 8);
         layout.SetColumnSpan(_lblValidation, 4);
 
         var buttons = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Anchor = AnchorStyles.Right,
             FlowDirection = FlowDirection.RightToLeft,
             WrapContents = false
         };
@@ -148,6 +160,7 @@ internal sealed class CanSetupDialog : Form
         layout.SetColumnSpan(buttons, 4);
 
         Controls.Add(layout);
+        ResumeLayout(performLayout: true);
     }
 
     private void WireEvents()

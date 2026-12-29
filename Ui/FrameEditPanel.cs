@@ -54,31 +54,24 @@ internal sealed class FrameEditPanel : UserControl
     {
         Dock = DockStyle.Fill;
         Padding = new Padding(6);
-        AutoScroll = true;          // 面板窄的时候滚动，而不是把内容裁掉
+        AutoScroll = true;
 
-        // 两列：标签列 AutoSize，内容列 Percent 100。
-        // 内容列里的控件用 Anchor=Left|Right 而不是固定 Width，这样面板变窄时它们跟着缩，
-        // 不会被裁切（之前的版本给 cmbSendType 定了 250px 固定宽，直接把面板撑爆了）。
-        //
-        // 行高全部用绝对值，且整张表 AutoSize=false：
-        // 「AutoSize 容器 + Dock=Fill 的 AutoSize 子控件」会算出虚高的首选高度，
-        // 一路向上传播把外层表格的行顶大，最后整个布局溢出窗口。
+        // 表格随内容向下长，外层只在可用高度不足时滚动。
         var table = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 2,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 3,
             RowCount = 7,
-            AutoSize = false,
         };
         table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 7; i++) table.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        table.RowStyles[5] = new RowStyle(SizeType.Absolute, 40);   // 按钮行
-        table.RowStyles[6] = new RowStyle(SizeType.Absolute, 44);   // 提示行
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        for (int i = 0; i < table.RowCount; i++)
+            table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        _txtId.Width = 96;
         _txtId.CharacterCasing = CharacterCasing.Upper;
-        _txtId.Font = new Font("Consolas", 9.5f);
 
         _chkExt.Text = "扩展帧";
         _chkExt.AutoSize = true;
@@ -96,13 +89,11 @@ internal sealed class FrameEditPanel : UserControl
 
         _txtData.MaxLength = 24;
         _txtData.CharacterCasing = CharacterCasing.Upper;
-        _txtData.Font = new Font("Consolas", 9.5f);
         _txtData.PlaceholderText = "01 02 03 04 05 06 07 08";
 
         _numInterval.Minimum = 0;
         _numInterval.Maximum = 3_600_000;
         _numInterval.Value = 100;
-        _numInterval.Width = 76;
 
         // 下拉项用短文本：长文本会强行抬高 ComboBox 的最小宽度，把面板撑爆。
         // 完整说明放进 ToolTip。
@@ -121,17 +112,17 @@ internal sealed class FrameEditPanel : UserControl
 
         _lblHint.AutoSize = true;
         _lblHint.ForeColor = Color.DimGray;
-        _lblHint.MaximumSize = new Size(300, 0);
-        _lblHint.Text = "双击下方发送列表中的一行，即可载入到这里编辑";
+        _lblHint.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _lblHint.Text = "选择左侧发送列表中的一行，即可在这里编辑";
 
-        void Style(Button b, string text, int width)
+        static void Style(Button button, string text, int width)
         {
-            b.Text = text;
-            b.Width = width;
-            b.Height = 28;
-            b.Margin = new Padding(0, 3, 6, 3);
+            button.Text = text;
+            button.AutoSize = true;
+            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            button.MinimumSize = new Size(width, 28);
+            button.Margin = new Padding(0, 3, 6, 3);
         }
-        // 按钮文字取短，让这一行在窄列里也放得下（完整含义靠 ToolTip 补）
         Style(BtnApply, "更 新", 80);
         Style(BtnInsert, "插 入", 68);
         Style(BtnAdd, "添 加", 68);
@@ -140,100 +131,83 @@ internal sealed class FrameEditPanel : UserControl
         _tips.SetToolTip(BtnInsert, "把编辑框内容作为新行插入到当前行之后。");
         _tips.SetToolTip(BtnAdd, "把编辑框内容作为新行追加到列表末尾。");
         _tips.SetToolTip(BtnDelete, "删除当前选中的行。");
-        BtnApply.Font = new Font(Font, FontStyle.Bold);
 
-        int r = 0;
-
-        void AddRow(string label, Control content, Control? extra = null)
+        void AddRow(int row, string label, Control content, Control? extra = null)
         {
             table.Controls.Add(new Label
             {
                 Text = label,
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
-                Margin = new Padding(3, 9, 6, 3),
-            }, 0, r);
+                Margin = new Padding(3, 3, 6, 3),
+            }, 0, row);
 
+            content.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            content.Margin = new Padding(0, 4, 0, 4);
+            table.Controls.Add(content, 1, row);
             if (extra is null)
             {
-                content.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-                content.Margin = new Padding(0, 3, 0, 3);
-                table.Controls.Add(content, 1, r);
-            }
-            else
-            {
-                // 内容 + 附属控件（勾选框之类）排一行，附属控件靠右。
-                // 同样用绝对行高的子表，避免 AutoSize 传播。
-                var row = new TableLayoutPanel
-                {
-                    ColumnCount = 2,
-                    RowCount = 1,
-                    Dock = DockStyle.Fill,
-                    AutoSize = false,
-                    Margin = new Padding(0),
-                };
-                row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-                row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-                row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-                content.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-                content.Margin = new Padding(0, 4, 0, 4);
-                extra.Anchor = AnchorStyles.Right;
-                extra.Margin = new Padding(8, 7, 2, 3);
-                row.Controls.Add(content, 0, 0);
-                row.Controls.Add(extra, 1, 0);
-                table.Controls.Add(row, 1, r);
-                r++;
+                table.SetColumnSpan(content, 2);
                 return;
             }
-            r++;
+            extra.Anchor = AnchorStyles.Left;
+            extra.Margin = new Padding(8, 3, 2, 3);
+            table.Controls.Add(extra, 2, row);
         }
 
-        AddRow("帧 ID", _txtId, _chkExt);
+        AddRow(0, "帧 ID", _txtId, _chkExt);
+        AddRow(1, "数据", _txtData);
 
-        // 数据域独占一行，撑满
-        AddRow("数据", _txtData);
-
-        // DLC / 远程 / 启用 挤一行
-        var misc = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0), WrapContents = false };
-        misc.Controls.Add(_numDlc);
-        misc.Controls.Add(new Label { Text = "字节", AutoSize = true, Margin = new Padding(3, 9, 12, 3) });
-        misc.Controls.Add(_chkRtr);
-        misc.Controls.Add(_chkEnabled);
-        table.Controls.Add(new Label
+        var misc = new FlowLayoutPanel
         {
-            Text = "DLC",
             AutoSize = true,
-            Anchor = AnchorStyles.Left,
-            Margin = new Padding(3, 9, 6, 3),
-        }, 0, r);
-        table.Controls.Add(misc, 1, r);
-        r++;
-
-        AddRow("间隔", _numInterval, new Label { Text = "ms", AutoSize = true, Margin = new Padding(6, 9, 2, 3) });
-
-        AddRow("发送方式", _cmbSendType);
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+        };
+        _numDlc.Margin = Padding.Empty;
+        _chkRtr.Anchor = _chkEnabled.Anchor = AnchorStyles.Left;
+        misc.Controls.AddRange([
+            _numDlc,
+            new Label { Text = "字节", AutoSize = true, Anchor = AnchorStyles.Left },
+            _chkRtr, _chkEnabled,
+        ]);
+        AddRow(2, "DLC", misc);
+        AddRow(3, "间隔", _numInterval, new Label { Text = "ms", AutoSize = true });
+        AddRow(4, "发送方式", _cmbSendType);
 
         var buttons = new FlowLayoutPanel
         {
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Margin = new Padding(0, 6, 0, 0),
             WrapContents = true,
-            Dock = DockStyle.Fill,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
         };
         buttons.Controls.AddRange([BtnApply, BtnInsert, BtnAdd, BtnDelete]);
-        table.Controls.Add(buttons, 0, r);
-        table.SetColumnSpan(buttons, 2);
-        r++;
-
-        table.Controls.Add(_lblHint, 0, r);
-        table.SetColumnSpan(_lblHint, 2);
+        table.Controls.Add(buttons, 0, 5);
+        table.SetColumnSpan(buttons, table.ColumnCount);
+        table.Controls.Add(_lblHint, 0, 6);
+        table.SetColumnSpan(_lblHint, table.ColumnCount);
 
         Controls.Add(table);
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        // 滚动条出现后可用宽度变小，表格可能再换一行。按最终高度更新滚动范围。
+        if (VerticalScroll.Visible) AdjustFormScrollbars(AutoScroll);
     }
 
     private readonly ToolTip _tips = new();
 
     // ------------------------------------------------------------------
+
+    internal void SetDisplayFonts(Font hex, Font bold)
+    {
+        _txtId.Font = _txtData.Font = hex;
+        BtnApply.Font = bold;
+    }
 
     internal void LoadFrom(SendItem item)
     {

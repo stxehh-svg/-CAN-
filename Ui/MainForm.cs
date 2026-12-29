@@ -49,6 +49,8 @@ internal sealed partial class MainForm : Form
         WireEvents();
         RestoreSession();
         RebuildSendGrid();
+        // 若表格在重建期间已选中首行，SelectionChanged 此时仍被抑制。
+        if (CurrentItem is { } item) _edit.LoadFrom(item);
         UpdateSendControls();
         _uiTimer.Start();
         _saveTimer.Start();
@@ -678,8 +680,6 @@ internal sealed partial class MainForm : Form
                 row.Cells[ColSendType].Value = it.Frame.SendTypeText;
                 row.Cells[ColSent].Value = it.SentText;
                 row.Cells[ColStatus].Value = it.StatusText;
-                row.Cells[ColData].Style.Font = new Font("Consolas", 9.5f);
-                row.Cells[ColId].Style.Font = new Font("Consolas", 9.5f);
             }
         }
         finally
